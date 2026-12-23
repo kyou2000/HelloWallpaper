@@ -43,11 +43,7 @@ int main(){
 #ifdef MacOSX_
     ttcPath = "/System/Library/Fonts/Hiragino Sans GB.ttc";
 #endif
-
-#ifdef WIN32_
-    ttcPath = "C:/Windows/Fonts/msyh.ttc";
-#endif
-    ttf.loadFontTTC("/System/Library/Fonts/Hiragino Sans GB.ttc", 0);
+    ttf.loadFontTTC(ttcPath, 0);
 
     ViewMessage message{};
     message.page = 0;

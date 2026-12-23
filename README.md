@@ -1,4 +1,4 @@
-# HelloWallpapeer
+# HelloWallpaper
 - 一个基于Metal接口的壁纸渲染程序，macOS原生。
 
 ## 特点

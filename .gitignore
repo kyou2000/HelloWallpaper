@@ -1,0 +1,9 @@
+# env
+.vscode/
+.idea/
+.DS_Store
+
+/build
+/out
+.vs/
+3rdparty/sqlite3/

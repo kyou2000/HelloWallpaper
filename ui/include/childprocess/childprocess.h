@@ -18,7 +18,7 @@ namespace UI{
             bool isRunning() const { return pid_ > 0 && !reaped_; }
 
             int lunch(const std::string& program,
-               const std::vector<std::string>& args, int kParentWatchFd);
+               const std::vector<std::string>& args);
 
             int stop(int timeoutMs);
 
@@ -30,9 +30,14 @@ namespace UI{
                 return parentPipe_;
             }
 
+            void setParentWatchFd(int kParentWatchFd){
+                kParentWatchFd_ = kParentWatchFd;
+            }
+
         private:
             pid_t pid_;
             bool reaped_ = false;
             int parentPipe_ = -1;
+            int kParentWatchFd_ = -1;
     };
 }

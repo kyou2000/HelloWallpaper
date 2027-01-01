@@ -72,9 +72,18 @@ namespace UI{
                 rect_ = rect;
             }
 
+            SDL_FRect getRect() const{
+                return rect_;
+            }
+
             void setPosition(float x, float y){
                 rect_.x = x;
                 rect_.y = y;
+            }
+
+            // 查询文字是否有效
+            bool textIsAvilible() const{
+                return texture_ != nullptr;
             }
 
         private:
@@ -213,4 +222,12 @@ namespace UI{
             std::function<void(void *)> miniFunc_;
             void *miniData_ = nullptr;
     }; 
+    
+    // 直接绘制矩形
+    static inline void drawFRect(SDL_Renderer *render, const SDL_FRect& rect, 
+                                const SDL_Color& color){
+        SDL_SetRenderDrawColor(render, color.r, 
+                        color.g, color.b, color.a);
+        SDL_RenderFillRect(render, &rect);
+    }
 }

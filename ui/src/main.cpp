@@ -16,7 +16,12 @@ using namespace UI;
 // 目前来看视觉效果比较好的就是比例就是0.606
 // 后续以屏幕高为基准（横屏）
 constexpr float hwRatio = 0.606f;
-constexpr int kParentWatchFd = 11;
+constexpr int kParentWatchFd = 11; // 起始fd编号
+
+struct ScreenContext{
+    ScreenInfo info;
+    ChildProcess process;
+};
 
 int main(){
     std::string childPath = getRealExecPath() + "/wallpaperrender";
@@ -49,12 +54,18 @@ int main(){
     message.page = 0;
     ThreadPool pool(2);
     Decode::VideoDecoder video;
-    ChildProcess wallpaper;
     std::string curFile;
     int curType;
     ViewInfoPage vip;
     vip.tag = false;
     int curWindow = VIEW_MENU;
+    int screenIdx = 0;
+    std::vector<ScreenContext> screenContexts(screenCount);
+    
+    for (int i = 0; i < screenCount; ++i){
+        screenContexts[i].info = screenInfos[i];
+        screenContexts[i].process.setParentWatchFd(kParentWatchFd + i);
+    }
 
     // 刷新当前页
     auto asyncDecodeOnce = [&message, &video](void *){
@@ -82,8 +93,12 @@ int main(){
     SDL_FRect dockRect = getRealRect(extent, { 0.f, 0.f, 1.0f, 0.05f });
     Dock dock(app.ctx, ttf, dockRect);
     dock.setSDLHitCallback();
-    dock.setCloseFunc(nullptr, [&wallpaper](void *){
-        sendExitMesage(wallpaper);
+    dock.setCloseFunc(nullptr, [&screenContexts](void *){
+        for (auto& sc : screenContexts){
+            if (sc.process.isRunning()){
+                sendExitMesage(sc.process);
+            }
+        }
     });
     app.appendWidgets(&dock);
 
@@ -233,6 +248,28 @@ int main(){
     Button returnButton(app.ctx, ttf, getRealRect(funcRect, { 0.02, 0.05, 0.12, 0.7 }), "返回");
     returnButton.setVisible(false);
 
+    // 下拉菜单，用于选择屏幕
+    DropdownMenu screenChooseMenu(app.ctx, getRealRect(viewRect, { 0.7, 0.5, 0.12, 0.04 }), ttf);
+    screenChooseMenu.setTextSize(18)
+                    .setChoseitemName("screen 1")
+                    .setMenuVisible(false);
+
+    std::string rootlabel = "screen ";
+    for (int i = 0; i < screenCount; ++i){
+        screenChooseMenu.addButton(rootlabel + std::to_string(i + 1));
+    }
+    app.appendWidgets(&screenChooseMenu);
+
+    // 获取下拉菜单的点击项
+    app.appendFunctions(nullptr, [&screenChooseMenu, &screenIdx](void *){
+        if (screenChooseMenu.isMemuSelected()){
+            int selectIdx = screenChooseMenu.getMenuHitIndex();
+            screenIdx = selectIdx;
+            screenChooseMenu.resetMenuHitState();
+            screenChooseMenu.setChoseitemName("screen " + std::to_string(selectIdx + 1));
+        }
+    });
+
     SDL_FRect playerRect = getRealRect(viewRect, { 0.05, 0.2, 0.4, 0.4 });
     Player viewPlayer(app.ctx, playerRect, viewVideoDecoder);
     viewPlayer.setVisible(false);
@@ -251,34 +288,35 @@ int main(){
     app.appendWidgets(&nameValue);
 
     // 设置壁纸按钮
-    Button setWallpaperButton(app.ctx, ttf, getRealRect(viewRect, { 0.55, 0.5, 0.16, 0.06 }), "设置为壁纸");
+    Button setWallpaperButton(app.ctx, ttf, getRealRect(viewRect, { 0.53, 0.5, 0.16, 0.06 }), "设置为壁纸");
     setWallpaperButton.setVisible(false);
 
-    setWallpaperButton.setOnClick(nullptr, [&curFile, &curType, &wallpaper, 
-        &childPath, &app, &screenInfos](void *){
-        if (!wallpaper.isRunning()){
+    setWallpaperButton.setOnClick(nullptr, [&curFile, &curType, 
+        &childPath, &app, &screenContexts, &screenIdx](void *){
+        ScreenContext& context = screenContexts[screenIdx];
+        if (context.process.pollExit(nullptr)){
             std::vector<std::string> args = 
             { curFile, std::to_string(curType) };
-            if (wallpaper.lunch(childPath, args, kParentWatchFd) == 0){
-                if (!sendContextMessage(wallpaper, screenInfos[0])){
+            if (context.process.lunch(childPath, args) == 0){
+                if (!sendContextMessage(context.process, context.info)){
                     printf("send Context Error\n");
                 }
 
-                if (!sendRunningMessage(wallpaper)){
+                if (!sendRunningMessage(context.process)){
                     printf("send Running Error\n");
                 }
             } else {
                 DrawMessageWindow(app.ctx.window(), "壁纸启动失败");
             }
         } else {
-            if (!sendSwitchMessage(wallpaper, curType, curFile)){
+            if (!sendSwitchMessage(context.process, curType, curFile)){
                 DrawMessageWindow(app.ctx.window(), "设置壁纸失败");
             }
         }
     });
     app.appendWidgets(&setWallpaperButton);
 
-    returnButton.setOnClick(nullptr, [&menu, &loadFileButton, &returnButton, 
+    returnButton.setOnClick(nullptr, [&menu, &loadFileButton, &returnButton, &screenChooseMenu, 
         &viewPlayer, &nameKey, &nameValue, &setWallpaperButton, &curWindow](void *){
         menu.setVisible(true);
         loadFileButton.setVisible(true);
@@ -287,6 +325,7 @@ int main(){
         nameKey.setVisible(false);
         nameValue.setVisible(false);
         setWallpaperButton.setVisible(false);
+        screenChooseMenu.setVisible(false);
         viewPlayer.stop();
         curWindow = VIEW_MENU;
     });
@@ -294,7 +333,7 @@ int main(){
 
     // 跳转到详细的预览页
     app.appendFunctions(nullptr, [&vip, &menu, &loadFileButton, &returnButton, 
-        &pool, &viewVideoDecoder, &viewPlayer, &nameKey, &nameValue, 
+        &pool, &viewVideoDecoder, &viewPlayer, &nameKey, &nameValue, &screenChooseMenu,
         &setWallpaperButton, &curFile, &curType, &message, &curWindow](void *){
         if (vip.tag){
             vip.tag = false;
@@ -304,8 +343,8 @@ int main(){
             returnButton.setVisible(true);
             viewPlayer.setVisible(true);
             nameKey.setVisible(true);
+            screenChooseMenu.setVisible(true);
             setWallpaperButton.setVisible(true);
-
             int hitIndex = ViewMenu::getIndexInPage(menu.getHitIndex());
 
             curFile = vip.path;
@@ -349,8 +388,10 @@ int main(){
     app.run();
     viewPlayer.stop(); // 为了安全考虑
 
-    if (wallpaper.isRunning()){
-        wallpaper.stop(DEFAULT_WAIT_TIMES);
+    for (auto& context_ : screenContexts){
+        if (context_.process.isRunning()){
+            context_.process.stop(DEFAULT_WAIT_TIMES);
+        }
     }
 
     message.clean();

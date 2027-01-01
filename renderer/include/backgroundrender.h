@@ -40,6 +40,9 @@ namespace Render{
 
         private:
             bool shouldPresentFrame(const MetalFrame& frame);
+            int createTimePipeline();
+            void createTimeWidget();
+
         private:
             std::string execPath;
             std::string filePath;
@@ -50,6 +53,10 @@ namespace Render{
             void *renderPipelineState = nullptr;
             void *texture = nullptr;
             void *sampler = nullptr;
+            void *vertexBuffer = nullptr;
+            void *indexBuffer = nullptr;
+            void *pcBuffer = nullptr;
+            void *timePipelineState = nullptr;
             std::chrono::steady_clock::time_point firstFrameWallTime{};
             double firstFramePts = 0.0;
             bool presentationClockInitialized = false;

@@ -7,8 +7,20 @@
 #include <Metal/Metal.hpp>
 #include <CoreVideo/CVPixelBufferPool.h>
 #include <QuartzCore/QuartzCore.hpp>
+#include <simd/simd.h>
 #include "utils.h"
 using namespace MTL;
+
+// 时间组件
+struct Vertex{
+    simd::float2 position; // 相对位置
+    simd::float4 color;
+};
+
+struct PC{
+    simd::float2 anchorPx;
+    float scale;
+};
 
 namespace Render{
     int BackgroundRender::createDevice(){
@@ -81,6 +93,45 @@ namespace Render{
         return 0;
     }
 
+    // 创建时钟组件的管线
+    int BackgroundRender::createTimePipeline(){
+        std::string realPath = execPath + "../shader/time.metallib";
+        NS::Error* pError = nullptr;
+        Library* pLibrary = ((Device *)device)->newLibrary(NS::String::string(realPath.c_str(), NS::UTF8StringEncoding),
+                                                                                &pError);
+        if (!pLibrary){
+            printf("pLibrary error ! \n");
+            return -1;
+        }
+
+        Function* pVertexFn = pLibrary->newFunction(NS::String::string("vertexMain", NS::StringEncoding::UTF8StringEncoding));
+        Function* pFragFn = pLibrary->newFunction(NS::String::string("fragmentMain", NS::StringEncoding::UTF8StringEncoding));
+        if (!pVertexFn || !pFragFn){
+            printf("time.metallib missing vertexMain or fragmentMain\n");
+            if (pVertexFn) pVertexFn->release();
+            if (pFragFn) pFragFn->release();
+            pLibrary->release();
+            return -1;
+        }
+
+        RenderPipelineDescriptor* pDesc = RenderPipelineDescriptor::alloc()->init();
+        pDesc->setVertexFunction(pVertexFn);
+        pDesc->setFragmentFunction(pFragFn);
+        pDesc->colorAttachments()->object(0)->setPixelFormat(PixelFormat::PixelFormatBGRA8Unorm);
+        timePipelineState = ((Device *)device)->newRenderPipelineState(pDesc, &pError);
+
+        pDesc->release();
+        pFragFn->release();
+        pVertexFn->release();
+        pLibrary->release();
+        if (!timePipelineState){
+            printf("create timePipelineState error: %s\n",
+                   pError ? pError->localizedDescription()->utf8String() : "unknown error");
+            return -1;
+        }
+        return 0;
+    }
+
     // 如果加载静态图片需要创建Texture
     int BackgroundRender::createTexture(){
         Image image;
@@ -104,6 +155,74 @@ namespace Render{
         texture = (void *)texture_;
         desc->release();
         return 0;
+    }
+
+    // 时间显示控件
+    void BackgroundRender::createTimeWidget(){
+        constexpr float interval = 0.02;
+        constexpr float w = 0.04;
+        constexpr float h = 0.08;
+        constexpr float yStart = 0.7;
+        constexpr float xStart = 0.38;
+
+        std::vector<Vertex> vertexs(20);
+        for (int i = 0; i < 5; i++){
+            float x0 = i * (w + interval);
+            float y0 = 0;
+            float x1 = x0;
+            float y1 = h;
+            float x2 = x0 + w;
+            
+            float y2 = y1;
+            float x3 = x2;
+            float y3 = y0;
+
+            Vertex *verts = &vertexs[i * 4];
+            verts[0].position = { x0, y0 };
+            verts[0].color = { 1.0, 0.0, 0.0, 1.0 };
+            verts[1].position = { x1, y1 };
+            verts[1].color = { 0.0, 1.0, 0.0, 1.0 };
+            verts[2].position = { x2, y2 };
+            verts[2].color = { 0.0, 0.0, 1.0, 1.0 };
+            verts[3].position = { x3, y3 };
+            verts[3].color = { 0.0, 1.0, 0.0, 1.0 };
+        }
+        
+        // 创建buffer
+        vertexBuffer = (void *)((Device *)device)->newBuffer(
+            20 * sizeof(Vertex),
+            MTL::ResourceStorageModeShared // 共享模式
+        );
+
+        // 创建顶点缓冲区
+        indexBuffer = (void *)((Device *)device)->newBuffer(
+            30 * sizeof(uint16_t),
+            MTL::ResourceStorageModeShared
+        );
+
+        Vertex *dst = reinterpret_cast<Vertex *>(((MTL::Buffer *)vertexBuffer)->contents());
+        memcpy(dst, vertexs.data(), vertexs.size() * sizeof(Vertex));
+
+        uint16_t *indexs = reinterpret_cast<uint16_t *>(((MTL::Buffer *)indexBuffer)->contents());
+        for (int i =0; i < 5; i++){
+            const uint16_t start = i * 4;
+            uint16_t *data = &indexs[i * 6];
+            data[0] = start;
+            data[1] = start + 1;
+            data[2] = start + 2;
+            data[3] = start;
+            data[4] = start + 2;
+            data[5] = start + 3;
+        }
+
+        pcBuffer = (void *)((Device *)device)->newBuffer(
+           sizeof(PC),
+            MTL::ResourceStorageModeShared
+        );
+
+        PC *pcBuf = reinterpret_cast<PC *>(((MTL::Buffer *)pcBuffer)->contents());
+        pcBuf->anchorPx = { xStart, yStart };
+        pcBuf->scale = 1.0f;
     }
 
     void BackgroundRender::createSampler(){
@@ -172,13 +291,20 @@ namespace Render{
         enc->setRenderPipelineState((RenderPipelineState *)renderPipelineState);
         enc->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
 
+        // // 继续绘制其他管线
+        // enc->setRenderPipelineState((MTL::RenderPipelineState *)timePipelineState);
+        // enc->setVertexBuffer((MTL::Buffer *)vertexBuffer, 0, 0);  // [[buffer(0)]]：顶点
+        // enc->setVertexBuffer((MTL::Buffer *)pcBuffer, 0, 1);      // [[buffer(1)]]：位置和缩放
+        // enc->drawIndexedPrimitives(MTL::PrimitiveTypeTriangle, 5 * 6,
+        //                             MTL::IndexTypeUInt16, (MTL::Buffer *)indexBuffer, 0);
+
         MTL::Viewport vp{};
         vp.originX = 0.0;
         vp.originY = 0.0;
-        vp.width   = static_cast<double>(windowWidth);
-        vp.height  = static_cast<double>(windowHeight);
-        vp.znear   = 0.0;
-        vp.zfar    = 1.0;
+        vp.width = static_cast<double>(windowWidth);
+        vp.height = static_cast<double>(windowHeight);
+        vp.znear = 0.0;
+        vp.zfar = 1.0;
         enc->setViewport(vp);
         enc->endEncoding();
         cmd->presentDrawable(drawable);
@@ -253,13 +379,20 @@ namespace Render{
         enc->setRenderPipelineState((RenderPipelineState *)renderPipelineState);
         enc->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
 
+        // // 继续绘制其他管线
+        // enc->setRenderPipelineState((MTL::RenderPipelineState *)timePipelineState);
+        // enc->setVertexBuffer((MTL::Buffer *)vertexBuffer, 0, 0);  // [[buffer(0)]]：顶点
+        // enc->setVertexBuffer((MTL::Buffer *)pcBuffer, 0, 1);      // [[buffer(1)]]：位置和缩放
+        // enc->drawIndexedPrimitives(MTL::PrimitiveTypeTriangle, 5 * 6,
+        //                             MTL::IndexTypeUInt16, (MTL::Buffer *)indexBuffer, 0);
+
         MTL::Viewport vp{};
         vp.originX = 0.0;
         vp.originY = 0.0;
-        vp.width   = static_cast<double>(windowWidth);
-        vp.height  = static_cast<double>(windowHeight);
-        vp.znear   = 0.0;
-        vp.zfar    = 1.0;
+        vp.width = static_cast<double>(windowWidth);
+        vp.height = static_cast<double>(windowHeight);
+        vp.znear = 0.0;
+        vp.zfar = 1.0;
         enc->setViewport(vp);
         enc->endEncoding();
         cmd->presentDrawable(drawable);
@@ -281,6 +414,8 @@ namespace Render{
         if (createDevice() < 0) return -1;
         if (bindWindow() < 0) return -1;
         if (allocCommandQueue() < 0) return -1;
+        // createTimeWidget();
+        // if (createTimePipeline() < 0) return -1;
         if (buildShader() < 0) return -1;
         if (mod == ShaderMode::ModePic){
             if (createTexture() < 0)
@@ -310,6 +445,26 @@ namespace Render{
             ((Texture *)texture)->release();
             texture = nullptr;
         }
+
+        // if (indexBuffer){
+        //     ((MTL::Buffer *)indexBuffer)->release();
+        //     indexBuffer = nullptr;
+        // }
+
+        // if (pcBuffer){
+        //     ((MTL::Buffer *)pcBuffer)->release();
+        //     pcBuffer = nullptr;
+        // }
+
+        // if (vertexBuffer){
+        //     ((MTL::Buffer *)vertexBuffer)->release();
+        //     vertexBuffer = nullptr;
+        // }
+
+        // if (timePipelineState){
+        //     ((RenderPipelineState *)timePipelineState)->release();
+        //     timePipelineState = nullptr;
+        // }
 
         if (renderPipelineState){
             ((RenderPipelineState *)renderPipelineState)->release();

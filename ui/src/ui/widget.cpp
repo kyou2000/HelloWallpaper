@@ -42,7 +42,7 @@ namespace UI{
     }
     
     void Text::draw(){
-        if (!isVisible_) return;
+        if (!isVisible_ || !textIsAvilible()) return;
         SDL_FRect drawRect = getScaleRect(rect_, ctx_.scale());
         ttf_.drawText(texture_, drawRect);
     }

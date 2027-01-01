@@ -28,6 +28,7 @@ add_executable(${WALLPAPER}
     ${WALLPAPER_SOURCE}/ui/sdlctx.cpp
     ${WALLPAPER_SOURCE}/ui/widget.cpp
     ${WALLPAPER_SOURCE}/ui/player.cpp
+    ${WALLPAPER_SOURCE}/ui/dropdownmenu.cpp
     ${WALLPAPER_SOURCE}/ui/rightclickmenu.cpp
     ${WALLPAPER_SOURCE}/decode/decodecpu.cpp
     ${WALLPAPER_SOURCE}/decode/framesolt.cpp
@@ -58,11 +59,14 @@ if(APPLE)
     find_library(AVFORMAT_LIBRARY avformat REQUIRED)
     find_library(AVUTIL_LIBRARY avutil REQUIRED)
     find_library(SWSCALE_LIBRARY swscale REQUIRED)
-    find_library(SQLITE_LIBRARY sqlite3
-        PATHS "${SQLITE_HOME}" "${SQLITE_HOME}/lib"
-        NO_DEFAULT_PATH
-        REQUIRED
-    )
+    if(EXISTS "${SQLITE_HOME}/libsqlite3.a")
+        set(SQLITE_STATIC_LIBRARY "${SQLITE_HOME}/libsqlite3.a")
+    elseif(EXISTS "${SQLITE_HOME}/lib/libsqlite3.a")
+        set(SQLITE_STATIC_LIBRARY "${SQLITE_HOME}/lib/libsqlite3.a")
+    else()
+        message(FATAL_ERROR "libsqlite3.a not found in ${SQLITE_HOME} or ${SQLITE_HOME}/lib; a static SQLite build is required")
+    endif()
+    message(STATUS "SQLite static library: ${SQLITE_STATIC_LIBRARY}")
 endif()
 
 target_include_directories(${WALLPAPER} PRIVATE 
@@ -91,7 +95,7 @@ if(APPLE)
     target_link_libraries(${WALLPAPER} PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf)
     target_include_directories(${WALLPAPER} PRIVATE ${FFMPEG_INCLUDE_DIR})
     target_link_libraries(${WALLPAPER} PRIVATE ${AVFORMAT_LIBRARY} ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY} ${SWSCALE_LIBRARY})
-    target_link_libraries(${WALLPAPER} PRIVATE ${SQLITE_LIBRARY})
+    target_link_libraries(${WALLPAPER} PRIVATE "${SQLITE_STATIC_LIBRARY}")
     target_compile_definitions(${WALLPAPER} PRIVATE MacOSX_)
     add_library(wallpaper_macos_frameworks INTERFACE)
     target_link_libraries(wallpaper_macos_frameworks INTERFACE

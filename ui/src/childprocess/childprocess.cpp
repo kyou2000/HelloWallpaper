@@ -8,7 +8,11 @@
 
 namespace UI{
     int ChildProcess::lunch(const std::string& program,
-               const std::vector<std::string>& args, int kParentWatchFd){
+               const std::vector<std::string>& args){
+        if (kParentWatchFd_ == -1){
+            throw std::runtime_error("kParentWatchFd is -1");
+        }
+        
         if (isRunning()){
             return 0;
         }
@@ -34,7 +38,7 @@ namespace UI{
             env.push_back(*variable);
         }
         std::string parentFdVariable = "WALLPAPER_PARENT_FD=" +
-                                       std::to_string(kParentWatchFd);
+                                       std::to_string(kParentWatchFd_);
         env.push_back(const_cast<char*>(parentFdVariable.data()));
         env.push_back(nullptr);
 
@@ -42,6 +46,11 @@ namespace UI{
         posix_spawn_file_actions_t actions;
         bool useActions = false;
         bool useParentPipe = pipe(parentPipe) == 0;
+        if (useParentPipe && fcntl(parentPipe[1], F_SETNOSIGPIPE, 1) == -1){
+            close(parentPipe[0]);
+            close(parentPipe[1]);
+            return -1;
+        }
         if (useParentPipe){
             int flags = fcntl(parentPipe[0], F_GETFL);
 
@@ -67,7 +76,7 @@ namespace UI{
             } else {
                 useActions = true;
                 posix_spawn_file_actions_adddup2(&actions, parentPipe[0],
-                                                 kParentWatchFd);
+                                                 kParentWatchFd_);
                 posix_spawn_file_actions_addclose(&actions, parentPipe[1]);
             }
         }
